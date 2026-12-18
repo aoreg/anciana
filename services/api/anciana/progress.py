@@ -70,7 +70,7 @@ def progress_for(db: Session, user: User, today: date | None = None) -> dict:
                 "attempts": len(rows),
                 "recent_accuracy": round(sum(a.accuracy or 0 for a in recent) / len(recent), 3) if recent else None,
                 "median_latency_s": round(sorted(latencies)[len(latencies) // 2], 2) if latencies else None,
-                "consistency": consistency([a.accuracy or 0 for a in rows]),
+                "consistency": consistency([a.latency_s for a in rows if a.latency_s is not None]),
                 "series": series,
             }
         )

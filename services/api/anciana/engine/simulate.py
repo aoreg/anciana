@@ -85,7 +85,7 @@ def sample_answer(item: ExerciseItem, correct: bool = True, rng: random.Random |
     if kind in ("word_recall", "word_recall_delayed"):
         words = list(a["words"])
         if not correct:
-            words = words[: max(1, len(words) - rng.randint(1, 2))]
+            words = words[: max(1, len(words) - max(2, len(words) // 3))]
             if not a.get("in_order"):
                 rng.shuffle(words)
         return "Let me think... " + ", ".join(words)

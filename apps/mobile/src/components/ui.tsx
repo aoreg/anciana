@@ -90,7 +90,7 @@ export function BigButton({
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
-        <Text style={{ color: fg, fontSize: t.body, fontWeight: '700' }}>
+        <Text style={{ color: fg, fontSize: t.body, fontWeight: '700', textAlign: 'center' }}>
           {icon ? `${icon}  ` : ''}
           {label}
         </Text>

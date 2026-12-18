@@ -1,0 +1,29 @@
+# Local stack: Postgres + API. The mobile app and portal run with their own dev servers.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: anciana
+      POSTGRES_PASSWORD: anciana
+      POSTGRES_DB: anciana
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U anciana"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./services/api
+    env_file:
+      - path: ./services/api/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://anciana:anciana@db:5432/anciana
+    ports: ["8000:8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -64,12 +64,16 @@ def adapt(state: DomainState, accuracy: float, latency_s: float | None, expected
     return Adjustment(old, state.level, reason)
 
 
-def consistency(accuracies: list[float]) -> float | None:
-    """1 minus the spread of the last few accuracies; 1.0 is perfectly steady performance."""
-    window = accuracies[-CONSISTENCY_WINDOW:]
+def consistency(latencies: list[float]) -> float | None:
+    """How steady response times are over the last few answers: 1 minus their coefficient of
+    variation, so 1.0 is perfectly even pacing. Response-time variability is a standard marker
+    in cognitive assessment and, unlike accuracy, is not churned by the difficulty staircase
+    (which deliberately keeps accuracy hovering around its threshold)."""
+    window = [v for v in latencies[-CONSISTENCY_WINDOW:] if v > 0]
     if len(window) < 3:
         return None
-    return round(max(0.0, 1.0 - 2 * statistics.pstdev(window)), 3)
+    cv = statistics.pstdev(window) / statistics.mean(window)
+    return round(max(0.0, 1.0 - cv), 3)
 
 
 def speed_score(latency_s: float | None, expected_latency_s: float) -> float | None:

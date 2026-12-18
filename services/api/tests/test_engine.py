@@ -110,8 +110,8 @@ def test_levels_are_clamped():
 
 def test_metrics():
     assert consistency([1.0, 1.0]) is None
-    assert consistency([0.9, 0.9, 0.9]) == 1.0
-    assert consistency([0.0, 1.0, 0.0, 1.0]) == 0.0
+    assert consistency([4.0, 4.0, 4.0]) == 1.0
+    assert consistency([2.0, 6.0, 2.0, 6.0]) == 0.5
     assert speed_score(3, 5) == 1.0
     assert speed_score(15, 5) == 0.0
     assert speed_score(None, 5) is None

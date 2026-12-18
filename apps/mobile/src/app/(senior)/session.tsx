@@ -19,7 +19,7 @@ type Phase = 'starting' | 'speaking' | 'listening' | 'recording' | 'thinking' | 
 
 const FEEDBACK: Record<string, { icon: string; text: string; color: string }> = {
   correct: { icon: '✓', text: 'Well done', color: colors.good },
-  partial: { icon: '◐', text: 'Nearly there', color: colors.warn },
+  partial: { icon: '↗', text: 'Nearly there', color: colors.warn },
   incorrect: { icon: '•', text: "Let's keep going", color: colors.inkSoft },
 };
 
@@ -201,7 +201,7 @@ export default function SessionScreen() {
             <View style={[styles.dot, { backgroundColor: DOMAIN_COLORS[d.domain] }]} />
             <Text style={{ flex: 1, fontSize: t.body, color: colors.ink }}>{d.label}</Text>
             <Text style={{ fontSize: t.small, color: colors.inkSoft }}>
-              {d.level_end > d.level_start ? 'Moved up a level ⬆' : Math.round(d.accuracy * 100) + '% right'}
+              {d.level_end > d.level_start ? 'Moved up a level ⬆' : d.accuracy >= 0.8 ? 'Strong work' : 'Good practice'}
             </Text>
           </Card>
         ))}
