@@ -109,3 +109,16 @@ def test_audio_answer_without_server_speech_returns_501(client):
 
 def test_health(client):
     assert client.get("/health").json()["llm"] == "mock"
+
+
+def test_listening_items_do_not_show_answers_on_screen():
+    import random as _r
+
+    from anciana.engine import Domain, generate
+    from anciana.sessions import display_text
+
+    item = generate(Domain.MEMORY, 1, _r.Random(1))
+    shown = display_text(item, "ask", item.script)
+    assert not any(w in shown for w in item.answer["words"])
+    att = generate(Domain.ATTENTION, 5, _r.Random(1))
+    assert not any(w in display_text(att, "ask", att.script) for w in att.answer["targets"])

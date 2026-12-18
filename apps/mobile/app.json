@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Anciana",
+    "slug": "anciana",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.anciana.mobile",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Anciana listens to your spoken answers during exercises."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#F4EFE6",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "app.anciana.mobile"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Anciana listens to your spoken answers during exercises."
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "scheme": "anciana",
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

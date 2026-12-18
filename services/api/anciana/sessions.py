@@ -50,6 +50,22 @@ class TurnOut:
     time_limit_s: int | None = None
     audio_b64: str | None = None
     hints: list[str] = field(default_factory=list)
+    display_text: str | None = None
+    """What the screen shows. Differs from `text` when showing it would give the answer away."""
+
+
+def display_text(item: ExerciseItem, phase: str, spoken: str) -> str:
+    """Hide word lists on screen: reading them would turn a listening exercise into a reading one."""
+    if phase == "setup":
+        return "Listen carefully to the words, then say them back once."
+    if item.kind == "word_recall":
+        order = " in the same order" if item.answer.get("in_order") else ""
+        return f"Listen carefully to the words, then repeat them back{order}."
+    if item.kind == "word_recall_delayed":
+        return "Tell me the words I asked you to remember earlier."
+    if item.kind == "count_targets":
+        return f"Listen carefully. How many {item.answer['category']} did you hear?"
+    return spoken
 
 
 @dataclass
@@ -349,6 +365,7 @@ class SessionRunner:
             time_limit_s=item.time_limit_s if phase == "ask" else None,
             audio_b64=_audio(self.speech, text),
             hints=hints,
+            display_text=display_text(item, phase, text),
         )
 
     def _finish(self, session: TrainingSession, user: User, ctx: TurnContext) -> SummaryOut:
