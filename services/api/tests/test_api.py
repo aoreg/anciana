@@ -1,0 +1,111 @@
+import random
+
+from anciana.engine import ExerciseItem
+from anciana.engine.simulate import sample_answer
+
+from .conftest import register
+
+
+def _current_item(client, headers, session_id):
+    """Look up the pending item through the provider-facing transcript view (self access)."""
+    me = client.get("/me", headers=headers).json()
+    sessions = client.get(f"/patients/{me['id']}/sessions", headers=headers).json()["sessions"]
+    session = next(s for s in sessions if s["id"] == session_id)
+    return session["turns"][-1]
+
+
+def test_full_session_flow(client):
+    headers = register(client)
+    r = client.post("/sessions", headers=headers)
+    assert r.status_code == 201, r.text
+    data = r.json()
+    sid = data["session_id"]
+    turn = data["turn"]
+    assert turn["text"].startswith("Hello Ada")
+    assert turn["hints"]
+
+    rng = random.Random(0)
+    from anciana import db as dbmod
+
+    results = []
+    for _ in range(30):
+        with dbmod.session_factory()() as s:
+            attempt = s.get(dbmod.Attempt, turn["turn_id"])
+            item = ExerciseItem.from_dict(attempt.item)
+            answer = sample_answer(item, True, rng)
+        r = client.post(
+            f"/sessions/{sid}/answer", headers=headers, json={"transcript": answer, "response_latency_ms": 2000}
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        if out["result"]:
+            results.append(out["result"])
+        if out["done"]:
+            break
+        turn = out["next"]
+    assert out["done"] and out["summary"]["text"]
+    assert len(results) == 10
+    assert all(r["correct"] for r in results)
+    # Ten correct, fast answers across five domains: some levels must have gone up
+    assert any(r["level_after"] > r["level_before"] for r in results)
+
+    prog = client.get("/progress", headers=headers).json()
+    assert prog["summary"]["sessions_completed"] == 1
+    assert sum(d["attempts"] for d in prog["domains"]) == 10
+
+    # A finished session takes no more answers
+    r = client.post(f"/sessions/{sid}/answer", headers=headers, json={"transcript": "hello"})
+    assert r.status_code == 409
+
+
+def test_safety_pauses_session_and_alerts_provider(client):
+    senior = register(client)
+    provider = register(client, "doc@example.com", "provider", "Dr Who")
+    assert client.post("/patients/link", headers=provider, json={"patient_email": "ada@example.com"}).status_code == 201
+    sid = client.post("/sessions", headers=senior).json()["session_id"]
+    r = client.post(f"/sessions/{sid}/answer", headers=senior, json={"transcript": "I fell and I can't get up"})
+    out = r.json()
+    assert out["done"] and out["safety"]["category"] == "emergency"
+    pts = client.get("/patients", headers=provider).json()
+    assert pts["alerts"][0]["category"] == "emergency"
+    aid = pts["alerts"][0]["id"]
+    assert client.post(f"/alerts/{aid}/acknowledge", headers=provider).status_code == 200
+    assert client.get("/patients", headers=provider).json()["alerts"] == []
+
+
+def test_access_control(client):
+    senior = register(client)
+    stranger = register(client, "x@example.com", "caregiver", "Stranger")
+    me = client.get("/me", headers=senior).json()
+    assert client.get(f"/patients/{me['id']}/progress", headers=stranger).status_code == 403
+    assert client.post("/sessions", headers=stranger).status_code == 403
+    assert client.get("/progress").status_code == 401
+
+
+def test_login_and_wrong_pin(client):
+    register(client)
+    assert client.post("/auth/login", json={"email": "ada@example.com", "pin": "1234"}).status_code == 200
+    assert client.post("/auth/login", json={"email": "ada@example.com", "pin": "9999"}).status_code == 401
+
+
+def test_consent_required(client):
+    r = client.post("/auth/register", json={"email": "n@example.com", "pin": "1234", "name": "N", "consent": False})
+    assert r.status_code == 400
+
+
+def test_delete_account(client):
+    headers = register(client)
+    client.post("/sessions", headers=headers)
+    assert client.delete("/me", headers=headers).status_code == 204
+    assert client.get("/me", headers=headers).status_code == 401
+
+
+def test_audio_answer_without_server_speech_returns_501(client):
+    headers = register(client)
+    sid = client.post("/sessions", headers=headers).json()["session_id"]
+    r = client.post(f"/sessions/{sid}/answer/audio", headers=headers, files={"audio": ("a.m4a", b"0000", "audio/mp4")})
+    assert r.status_code == 501
+
+
+def test_health(client):
+    assert client.get("/health").json()["llm"] == "mock"

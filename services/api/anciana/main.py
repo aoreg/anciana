@@ -1,0 +1,357 @@
+"""Anciana HTTP API."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from functools import lru_cache
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.orm import Session
+
+from . import __version__
+from .auth import current_user, hash_pin, issue_token, require_view, verify_pin
+from .config import get_settings
+from .db import (
+    Attempt,
+    CareLink,
+    DomainLevel,
+    SafetyEvent,
+    TrainingSession,
+    User,
+    get_db,
+    init_engine,
+    session_factory,
+    utcnow,
+)
+from .llm import ConversationProvider, get_provider
+from .progress import open_alerts, progress_for
+from .seed import seed_demo
+from .sessions import SessionRunner
+from .speech import SpeechProvider, get_speech
+
+log = logging.getLogger("anciana")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    init_engine(settings.database_url)
+    if settings.seed_demo_data:
+        with session_factory()() as db:
+            if seed_demo(db):
+                log.info("Seeded demo accounts (PIN 1234)")
+    yield
+
+
+app = FastAPI(title="Anciana API", version=__version__, lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in get_settings().cors_origins.split(",")],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@lru_cache
+def llm_provider() -> ConversationProvider:
+    return get_provider(get_settings())
+
+
+@lru_cache
+def speech_provider() -> SpeechProvider:
+    return get_speech(get_settings())
+
+
+def runner(
+    db: Session = Depends(get_db),
+    llm: ConversationProvider = Depends(llm_provider),
+    speech: SpeechProvider = Depends(speech_provider),
+) -> SessionRunner:
+    s = get_settings()
+    return SessionRunner(db, llm, speech, items_per_session=s.items_per_session, demo_hints=s.environment != "prod")
+
+
+# ------------------------------------------------------------------ schemas
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    pin: str = Field(min_length=4, max_length=6, pattern=r"^\d+$")
+
+
+class RegisterIn(LoginIn):
+    name: str = Field(min_length=1, max_length=120)
+    role: str = Field(default="senior", pattern="^(senior|caregiver|provider)$")
+    birth_year: int | None = None
+    consent: bool
+
+
+class AnswerIn(BaseModel):
+    transcript: str = Field(max_length=4000)
+    response_latency_ms: int | None = Field(default=None, ge=0, le=600_000)
+
+
+class SettingsIn(BaseModel):
+    text_scale: float | None = Field(default=None, ge=1.0, le=2.0)
+    speech_rate: float | None = Field(default=None, ge=0.5, le=1.2)
+
+
+class LinkIn(BaseModel):
+    patient_email: EmailStr
+    relationship_label: str = ""
+
+
+def user_out(u: User) -> dict:
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "settings": u.settings or {}}
+
+
+# ------------------------------------------------------------------ meta
+
+
+@app.get("/health")
+def health(
+    llm: ConversationProvider = Depends(llm_provider), speech: SpeechProvider = Depends(speech_provider)
+) -> dict:
+    return {"ok": True, "version": __version__, "llm": llm.name, "speech": speech.name, "server_tts": speech.server_tts}
+
+
+# ------------------------------------------------------------------ auth
+
+
+@app.post("/auth/login")
+def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
+    user = db.query(User).filter_by(email=body.email.lower()).first()
+    if user is None or not verify_pin(body.pin, user.pin_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Email or PIN not recognised")
+    return {"token": issue_token(user.id), "user": user_out(user)}
+
+
+@app.post("/auth/register", status_code=201)
+def register(body: RegisterIn, db: Session = Depends(get_db)) -> dict:
+    if not body.consent:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Consent is required to continue")
+    if db.query(User).filter_by(email=body.email.lower()).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+    user = User(
+        email=body.email.lower(),
+        name=body.name,
+        role=body.role,
+        birth_year=body.birth_year,
+        pin_hash=hash_pin(body.pin),
+        consented_at=utcnow(),
+        settings={},
+    )
+    db.add(user)
+    db.commit()
+    return {"token": issue_token(user.id), "user": user_out(user)}
+
+
+@app.get("/me")
+def me(user: User = Depends(current_user)) -> dict:
+    return user_out(user)
+
+
+@app.patch("/me/settings")
+def update_settings(body: SettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    merged = {**(user.settings or {}), **body.model_dump(exclude_none=True)}
+    user.settings = merged
+    db.add(user)
+    db.commit()
+    return user_out(user)
+
+
+@app.delete("/me", status_code=204)
+def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db)) -> None:
+    """Delete my account and all my data (PIPEDA right to withdraw consent)."""
+    for model in (Attempt, SafetyEvent, TrainingSession):
+        db.query(model).filter_by(user_id=user.id).delete()
+    db.query(CareLink).filter((CareLink.patient_id == user.id) | (CareLink.member_id == user.id)).delete()
+    db.query(DomainLevel).filter_by(user_id=user.id).delete()
+    db.delete(user)
+    db.commit()
+
+
+# ------------------------------------------------------------------ sessions
+
+
+def _own_session(db: Session, user: User, session_id: int) -> TrainingSession:
+    session = db.get(TrainingSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    return session
+
+
+@app.post("/sessions", status_code=201)
+def start_session(user: User = Depends(current_user), run: SessionRunner = Depends(runner)) -> dict:
+    if user.role != "senior":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only participants can start sessions")
+    session, turn = run.start(user)
+    return {"session_id": session.id, "turn": asdict(turn)}
+
+
+@app.post("/sessions/{session_id}/answer")
+def answer(
+    session_id: int, body: AnswerIn, user: User = Depends(current_user), run: SessionRunner = Depends(runner)
+) -> dict:
+    session = _own_session(run.db, user, session_id)
+    latency = body.response_latency_ms / 1000 if body.response_latency_ms is not None else None
+    try:
+        out = run.answer(session, user, body.transcript, latency)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    return asdict(out)
+
+
+@app.post("/sessions/{session_id}/answer/audio")
+def answer_audio(
+    session_id: int,
+    audio: UploadFile = File(...),
+    response_latency_ms: int | None = Form(default=None),
+    user: User = Depends(current_user),
+    run: SessionRunner = Depends(runner),
+    speech: SpeechProvider = Depends(speech_provider),
+) -> dict:
+    session = _own_session(run.db, user, session_id)
+    data = audio.file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Recording too long")
+    try:
+        transcript = speech.transcribe(data, audio.content_type or "application/octet-stream")
+    except NotImplementedError as e:
+        raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, str(e)) from e
+    except Exception as e:
+        log.exception("Transcription failed")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not transcribe that recording") from e
+    latency = None
+    if response_latency_ms is not None:
+        latency = response_latency_ms / 1000 + (transcript.speech_start_s or 0)
+    try:
+        out = run.answer(session, user, transcript.text, latency)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    return {"transcript": transcript.text, **asdict(out)}
+
+
+@app.post("/sessions/{session_id}/end")
+def end_session(session_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    session = _own_session(db, user, session_id)
+    if session.status == "active":
+        session.status = "ended_early"
+        session.ended_at = utcnow()
+        db.commit()
+    return {"status": session.status}
+
+
+# ------------------------------------------------------------------ progress
+
+
+@app.get("/progress")
+def my_progress(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return progress_for(db, user)
+
+
+# ------------------------------------------------------------------ caregiver / provider
+
+
+@app.get("/patients")
+def patients(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    links = db.query(CareLink).filter_by(member_id=user.id).all()
+    ids = [link.patient_id for link in links]
+    out = []
+    for link in links:
+        patient = db.get(User, link.patient_id)
+        if patient is None:
+            continue
+        prog = progress_for(db, patient)
+        out.append(
+            {
+                "id": patient.id,
+                "name": patient.name,
+                "birth_year": patient.birth_year,
+                "relationship": link.relationship_label,
+                "summary": prog["summary"],
+                "levels": {d["domain"]: d["level"] for d in prog["domains"]},
+                "recent_accuracy": {d["domain"]: d["recent_accuracy"] for d in prog["domains"]},
+            }
+        )
+    return {"patients": out, "alerts": open_alerts(db, ids)}
+
+
+@app.post("/patients/link", status_code=201)
+def link_patient(body: LinkIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """PLACEHOLDER: links immediately. Real version sends the senior a consent request first."""
+    if user.role not in ("caregiver", "provider"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only caregivers and providers can link")
+    patient = db.query(User).filter_by(email=body.patient_email.lower(), role="senior").first()
+    if patient is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No participant with that email")
+    if not db.query(CareLink).filter_by(patient_id=patient.id, member_id=user.id).first():
+        db.add(CareLink(patient_id=patient.id, member_id=user.id, relationship_label=body.relationship_label))
+        db.commit()
+    return {"patient_id": patient.id}
+
+
+@app.get("/patients/{patient_id}/progress")
+def patient_progress(patient_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    require_view(db, user, patient_id)
+    patient = db.get(User, patient_id)
+    assert patient is not None
+    return progress_for(db, patient)
+
+
+@app.get("/patients/{patient_id}/sessions")
+def patient_sessions(
+    patient_id: int, limit: int = 20, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    require_view(db, user, patient_id)
+    sessions = (
+        db.query(TrainingSession)
+        .filter_by(user_id=patient_id)
+        .order_by(TrainingSession.started_at.desc())
+        .limit(min(limit, 100))
+        .all()
+    )
+    out = []
+    for s in sessions:
+        turns = [
+            {
+                "id": a.id,
+                "phase": a.phase,
+                "domain": a.domain,
+                "level": a.level,
+                "prompt": a.prompt_text,
+                "transcript": a.transcript,
+                "accuracy": a.accuracy,
+                "latency_s": a.latency_s,
+                "level_after": a.level_after,
+                "note": (a.detail or {}).get("adaptation") or (a.detail or {}).get("safety"),
+            }
+            for a in s.attempts
+        ]
+        scored = [a.accuracy for a in s.attempts if a.accuracy is not None]
+        out.append(
+            {
+                "id": s.id,
+                "status": s.status,
+                "started_at": s.started_at.isoformat(),
+                "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+                "accuracy": round(sum(scored) / len(scored), 3) if scored else None,
+                "turns": turns,
+            }
+        )
+    return {"sessions": out}
+
+
+@app.post("/alerts/{alert_id}/acknowledge")
+def acknowledge_alert(alert_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    event = db.get(SafetyEvent, alert_id)
+    if event is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")
+    require_view(db, user, event.user_id)
+    event.acknowledged_by = user.id
+    db.commit()
+    return {"ok": True}
