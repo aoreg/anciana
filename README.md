@@ -4,17 +4,23 @@
 
 After a fall, months of reduced mobility cut social contact and speed up cognitive decline. In-person cognitive rehab costs $500+ a month, and brain-game apps are generic. Anciana is a daily spoken session that trains **memory, attention, executive function, language and visual processing**. It adapts its difficulty to each person and shows their progress to family and clinicians.
 
-Two flows share one app: the **participant** does sessions and sees a daily streak; the **caretaker** sees every metric for each person they follow.
+There are two flows. The **user** (the older adult) does sessions in the mobile app and sees only a daily streak. The **caretaker** (family or clinician) sees every metric for each person they follow, in the mobile app or the web portal.
 
-| Participant: Today | Session | Streak | You |
+### User flow · mobile app
+
+| Today | Session | Streak | You |
 |---|---|---|---|
 | <img src="docs/screenshots/app-home.png" width="160" alt="Today: tap the coach to start"> | <img src="docs/screenshots/app-session.png" width="160" alt="Spoken session"> | <img src="docs/screenshots/app-progress.png" width="160" alt="Daily streak counter"> | <img src="docs/screenshots/app-you.png" width="160" alt="Contact health support"> |
 
-| Caretaker: people they follow | Metrics | Milestones |
+### Caretaker flow · mobile app
+
+| People they follow | Metrics | Milestones |
 |---|---|---|
 | <img src="docs/screenshots/care-patients.png" width="160" alt="Followed participants and alerts"> | <img src="docs/screenshots/care-metrics.png" width="160" alt="Monthly and annual metric charts"> | <img src="docs/screenshots/care-milestones.png" width="160" alt="Skill progress and strengths"> |
 
-| Care portal (web): participants, check-in flags, alerts | Care portal: difficulty and accuracy by skill |
+### Caretaker flow · web portal
+
+| Participants, check-in flags, alerts | Difficulty and accuracy by skill |
 |---|---|
 | <img src="docs/screenshots/portal-participants.png" width="420" alt="Participant list"> | <img src="docs/screenshots/portal-detail.png" width="420" alt="Participant detail"> |
 
@@ -22,19 +28,19 @@ Two flows share one app: the **participant** does sessions and sees a daily stre
 
 ## What it does
 
-**Participant app** (iOS, Android, web; UI from the Anciana Figma design)
+**User flow: mobile app** (iOS, Android, web; UI from the Anciana Figma design)
 - **Today**: tap the coach to start a session of about 15 minutes.
 - **Session**: Anciana speaks each exercise. The participant answers by voice or by typing, can repeat the question, and can take a break.
 - **Metrics**: a daily streak counter, nothing else. Detailed scores stay with the care team.
 - **You**: one tap to call, email or request an appointment with a chosen health contact. Text size and voice speed are adjustable.
 
-**Caretaker flow** (family and clinicians, in the same app)
+**Caretaker flow: mobile app** (family and clinicians, same app, caretaker login)
 - Everyone they follow, with safety alerts and check-in flags.
 - **Metrics**: monthly and annual views of sessions, check-in frequency, question mix, accuracy by skill, accuracy and consistency, and response speed.
 - **Milestones**: recent accuracy in each skill, the strongest skill and the one that needs most work.
 - Difficulty level over time for each skill.
 
-**Care portal** (the same caretaker data on the web, for desk use)
+**Caretaker flow: web portal** (the same data on a larger screen, for desk use)
 - Linked participants with check-in flags: inactive, level declining, struggling.
 - Safety alerts, with a button to mark each one handled.
 - Level and accuracy over time for each skill, plus full session transcripts.
