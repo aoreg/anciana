@@ -76,6 +76,8 @@ def progress_for(db: Session, user: User, today: date | None = None) -> dict:
         )
 
     completed = [s for s in sessions if s.status == "completed"]
+    weeks = [(today - timedelta(days=7 * i + 6), today - timedelta(days=7 * i)) for i in range(4, -1, -1)]
+    months = [_month_bounds(today, back) for back in range(11, -1, -1)]
     days = {_day(s.started_at) for s in completed}
     week_start = today - timedelta(days=6)
     minutes = 0.0
@@ -92,7 +94,83 @@ def progress_for(db: Session, user: User, today: date | None = None) -> dict:
             "last_session": max(days).isoformat() if days else None,
         },
         "domains": domains,
+        "weekly": [_bucket(start, end, completed, attempts, session_day) for start, end in weeks],
+        "monthly": [_bucket(start, end, completed, attempts, session_day) for start, end in months],
     }
+
+
+def _month_bounds(today: date, back: int) -> tuple[date, date]:
+    year, month = today.year, today.month - back
+    while month <= 0:
+        month += 12
+        year -= 1
+    start = date(year, month, 1)
+    nxt = date(year + (month == 12), month % 12 + 1, 1)
+    return start, min(nxt - timedelta(days=1), today)
+
+
+def _bucket(
+    start: date, end: date, completed: list[TrainingSession], attempts: list[Attempt], session_day: dict[int, date]
+) -> dict:
+    """Training stats for one period: what the app's Metrics charts and the portal summarise."""
+    in_period = [s for s in completed if start <= _day(s.started_at) <= end]
+    rows = [a for a in attempts if start <= session_day.get(a.session_id, date.min) <= end]
+    minutes = sum((s.ended_at - s.started_at).total_seconds() / 60 for s in in_period if s.ended_at)
+    by_domain: dict[str, list[Attempt]] = defaultdict(list)
+    for a in rows:
+        by_domain[a.domain].append(a)
+    steadiness = [c for d in by_domain.values() if (c := consistency([a.latency_s for a in d if a.latency_s]))]
+    speeds = [a.speed for a in rows if a.speed is not None]
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "sessions": len(in_period),
+        "active_days": len({_day(s.started_at) for s in in_period}),
+        "minutes": round(minutes),
+        "accuracy": _mean([a.accuracy or 0 for a in rows]),
+        "consistency": _mean(steadiness),
+        "speed": _mean(speeds),
+        "domains": {
+            d.value: {
+                "attempts": len(by_domain[d.value]),
+                "accuracy": _mean([a.accuracy or 0 for a in by_domain[d.value]]),
+            }
+            for d in Domain
+        },
+    }
+
+
+def _mean(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 3) if values else None
+
+
+INACTIVE_DAYS = 4
+
+
+def attention_flags(progress: dict, today: date | None = None) -> list[dict]:
+    """Plain-language reasons a care team member might want to check in. Rule based, not diagnostic."""
+    today = today or datetime.now(UTC).date()
+    flags: list[dict] = []
+    last = progress["summary"]["last_session"]
+    if last is None:
+        flags.append({"kind": "inactive", "text": "No sessions yet"})
+    else:
+        idle = (today - date.fromisoformat(last)).days
+        if idle >= INACTIVE_DAYS:
+            flags.append({"kind": "inactive", "text": f"No session in {idle} days"})
+    window = (today - timedelta(days=14)).isoformat()
+    for d in progress["domains"]:
+        recent = [p for p in d["series"] if p["date"] >= window]
+        if len(recent) >= 2 and recent[-1]["level"] <= recent[0]["level"] - 2:
+            flags.append(
+                {
+                    "kind": "declining",
+                    "text": f"{d['label']} level down {recent[0]['level'] - recent[-1]['level']} in 2 weeks",
+                }
+            )
+        elif d["recent_accuracy"] is not None and d["attempts"] >= 5 and d["recent_accuracy"] < 0.4:
+            flags.append({"kind": "struggling", "text": f"{d['label']} accuracy {round(d['recent_accuracy'] * 100)}%"})
+    return flags
 
 
 def open_alerts(db: Session, patient_ids: list[int]) -> list[dict]:

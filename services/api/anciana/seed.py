@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from .auth import hash_pin
-from .db import Attempt, CareLink, SafetyEvent, TrainingSession, User
+from .db import Attempt, CareLink, CareNote, SafetyEvent, TrainingSession, User
 from .engine import Domain, ExerciseItem
 from .engine.simulate import sample_answer
 from .llm import TemplateProvider
@@ -40,10 +40,11 @@ def _simulate_history(
     start_skill: dict[Domain, float],
     growth: float,
     rng: random.Random,
+    idle_days: int = 0,
 ) -> None:
     runner = SessionRunner(db, TemplateProvider(), NoServerSpeech(), items_per_session=10, demo_hints=False, rng=rng)
     today = datetime.now(UTC).replace(hour=15, minute=0, second=0, microsecond=0)
-    for day_offset in range(days, 0, -1):
+    for day_offset in range(days, idle_days, -1):
         if rng.random() > sessions_per_week / 7:
             continue
         day = today - timedelta(days=day_offset, hours=rng.randint(-5, 3))
@@ -118,7 +119,7 @@ def seed_demo(db: Session, rng: random.Random | None = None) -> bool:
     _simulate_history(
         db,
         george,
-        days=21,
+        days=26,
         sessions_per_week=3,
         start_skill={
             Domain.MEMORY: 1.5,
@@ -129,6 +130,7 @@ def seed_demo(db: Session, rng: random.Random | None = None) -> bool:
         },
         growth=1.5,
         rng=rng,
+        idle_days=5,  # George has gone quiet, so the portal flags him for a check-in
     )
     last = db.query(TrainingSession).filter_by(user_id=george.id).order_by(TrainingSession.started_at.desc()).first()
     db.add(
@@ -138,6 +140,15 @@ def seed_demo(db: Session, rng: random.Random | None = None) -> bool:
             category="distress",
             transcript="I'm so scared I'll fall again, I feel dizzy today",
             created_at=datetime.now(UTC) - timedelta(hours=20),
+        )
+    )
+    db.add(
+        CareNote(
+            patient_id=eleanor.id,
+            author_id=users["dr.shah"].id,
+            text="Discharged after hip fracture repair. Goal: 5 sessions a week, focus on short-term memory "
+            "for medication routines. Review progress at 6-week visit.",
+            created_at=datetime.now(UTC) - timedelta(days=40),
         )
     )
     db.commit()

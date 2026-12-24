@@ -35,7 +35,8 @@
           "microphonePermission": "Anciana listens to your spoken answers during exercises."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-font"
     ],
     "scheme": "anciana",
     "experiments": {

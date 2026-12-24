@@ -122,3 +122,74 @@ def test_listening_items_do_not_show_answers_on_screen():
     assert not any(w in shown for w in item.answer["words"])
     att = generate(Domain.ATTENTION, 5, _r.Random(1))
     assert not any(w in display_text(att, "ask", att.script) for w in att.answer["targets"])
+
+
+def test_care_notes_are_for_the_care_team_only(client):
+    senior = register(client)
+    provider = register(client, "doc@example.com", "provider", "Dr Who")
+    stranger = register(client, "x@example.com", "caregiver", "Stranger")
+    client.post("/patients/link", headers=provider, json={"patient_email": "ada@example.com"})
+    pid = client.get("/me", headers=senior).json()["id"]
+
+    r = client.post(f"/patients/{pid}/notes", headers=provider, json={"text": "  Started week 1.  "})
+    assert r.status_code == 201 and r.json()["text"] == "Started week 1." and r.json()["author"] == "Dr Who"
+    assert [n["text"] for n in client.get(f"/patients/{pid}/notes", headers=provider).json()["notes"]] == [
+        "Started week 1."
+    ]
+    assert client.get(f"/patients/{pid}/notes", headers=senior).status_code == 403
+    assert client.get(f"/patients/{pid}/notes", headers=stranger).status_code == 403
+    assert client.post(f"/patients/{pid}/notes", headers=provider, json={"text": ""}).status_code == 422
+
+    assert client.delete("/me", headers=senior).status_code == 204
+
+
+def test_patient_list_flags_new_participant_as_inactive(client):
+    register(client)
+    provider = register(client, "doc@example.com", "provider", "Dr Who")
+    client.post("/patients/link", headers=provider, json={"patient_email": "ada@example.com"})
+    row = client.get("/patients", headers=provider).json()["patients"][0]
+    assert row["flags"] == [{"kind": "inactive", "text": "No sessions yet"}]
+
+
+def test_register_with_profile_and_update_settings(client):
+    r = client.post(
+        "/auth/register",
+        json={
+            "email": "p@example.com",
+            "pin": "1234",
+            "name": "Pat",
+            "birth_year": 1956,
+            "consent": True,
+            "settings": {"gender": "female", "weight": 60, "weight_unit": "kg", "height": 164, "height_unit": "cm"},
+        },
+    )
+    assert r.status_code == 201
+    user = r.json()["user"]
+    assert user["settings"]["height"] == 164 and user["birth_year"] == 1956 and user["joined"]
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    out = client.patch(
+        "/me/settings", headers=h, json={"contact_phone": "+1 416 555 0100", "target_date": "2027-03-31"}
+    )
+    assert out.json()["settings"]["contact_phone"] == "+1 416 555 0100"
+    assert out.json()["settings"]["gender"] == "female"
+    assert client.patch("/me/settings", headers=h, json={"gender": "robot"}).status_code == 422
+    assert client.patch("/me", headers=h, json={"name": "Patricia"}).json()["name"] == "Patricia"
+
+
+def test_progress_has_weekly_and_monthly_buckets(client):
+    headers = register(client)
+    prog = client.get("/progress", headers=headers).json()
+    assert len(prog["weekly"]) == 5 and len(prog["monthly"]) == 12
+    assert prog["weekly"][-1]["sessions"] == 0 and prog["weekly"][-1]["accuracy"] is None
+
+
+def test_repeated_wrong_pins_lock_the_account(client):
+    from anciana import auth
+
+    auth._failed_logins.clear()
+    register(client)
+    bad = {"email": "ada@example.com", "pin": "0000"}
+    codes = [client.post("/auth/login", json=bad).status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+    assert client.post("/auth/login", json={"email": "ada@example.com", "pin": "1234"}).status_code == 429
+    auth._failed_logins.clear()

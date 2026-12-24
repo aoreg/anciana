@@ -9,15 +9,18 @@ from functools import lru_cache
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from . import __version__
-from .auth import current_user, hash_pin, issue_token, require_view, verify_pin
+from .auth import current_user, hash_pin, issue_token, login_locked, record_login, require_view, verify_pin
 from .config import get_settings
 from .db import (
     Attempt,
     CareLink,
+    CareNote,
     DomainLevel,
     SafetyEvent,
     TrainingSession,
@@ -28,7 +31,7 @@ from .db import (
     utcnow,
 )
 from .llm import ConversationProvider, get_provider
-from .progress import open_alerts, progress_for
+from .progress import attention_flags, open_alerts, progress_for
 from .seed import seed_demo
 from .sessions import SessionRunner
 from .speech import SpeechProvider, get_speech
@@ -39,6 +42,8 @@ log = logging.getLogger("anciana")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    if settings.environment == "prod" and settings.auth_secret == "dev-only-change-me":
+        raise RuntimeError("Set AUTH_SECRET before running in prod")
     init_engine(settings.database_url)
     if settings.seed_demo_data:
         with session_factory()() as db:
@@ -54,6 +59,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def unhandled(request, exc: Exception) -> JSONResponse:
+    """Log the traceback server-side; never leak internals to the client."""
+    log.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse({"detail": "Something went wrong on our side. Please try again."}, status_code=500)
 
 
 @lru_cache
@@ -86,8 +98,9 @@ class LoginIn(BaseModel):
 class RegisterIn(LoginIn):
     name: str = Field(min_length=1, max_length=120)
     role: str = Field(default="senior", pattern="^(senior|caregiver|provider)$")
-    birth_year: int | None = None
+    birth_year: int | None = Field(default=None, ge=1900, le=2030)
     consent: bool
+    settings: SettingsIn | None = None
 
 
 class AnswerIn(BaseModel):
@@ -96,8 +109,28 @@ class AnswerIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
+    """Per-user preferences and profile details. Stored as JSON on the user; every field optional."""
+
     text_scale: float | None = Field(default=None, ge=1.0, le=2.0)
     speech_rate: float | None = Field(default=None, ge=0.5, le=1.2)
+    gender: str | None = Field(default=None, pattern="^(female|male|other)$")
+    weight: float | None = Field(default=None, gt=0, le=700)
+    weight_unit: str | None = Field(default=None, pattern="^(kg|lb)$")
+    height: float | None = Field(default=None, gt=0, le=300)
+    height_unit: str | None = Field(default=None, pattern="^(cm|ft)$")
+    contact_name: str | None = Field(default=None, max_length=120)
+    contact_phone: str | None = Field(default=None, max_length=40, pattern=r"^[0-9+()\-. ]*$")
+    contact_email: EmailStr | None = None
+    target_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ProfileIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    birth_year: int | None = Field(default=None, ge=1900, le=2030)
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class LinkIn(BaseModel):
@@ -106,7 +139,15 @@ class LinkIn(BaseModel):
 
 
 def user_out(u: User) -> dict:
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "settings": u.settings or {}}
+    return {
+        "id": u.id,
+        "name": u.name,
+        "email": u.email,
+        "role": u.role,
+        "birth_year": u.birth_year,
+        "joined": u.created_at.date().isoformat() if u.created_at else None,
+        "settings": u.settings or {},
+    }
 
 
 # ------------------------------------------------------------------ meta
@@ -114,8 +155,11 @@ def user_out(u: User) -> dict:
 
 @app.get("/health")
 def health(
-    llm: ConversationProvider = Depends(llm_provider), speech: SpeechProvider = Depends(speech_provider)
+    llm: ConversationProvider = Depends(llm_provider),
+    speech: SpeechProvider = Depends(speech_provider),
+    db: Session = Depends(get_db),
 ) -> dict:
+    db.execute(text("SELECT 1"))  # fails loudly if the database is unreachable
     return {"ok": True, "version": __version__, "llm": llm.name, "speech": speech.name, "server_tts": speech.server_tts}
 
 
@@ -124,8 +168,13 @@ def health(
 
 @app.post("/auth/login")
 def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
-    user = db.query(User).filter_by(email=body.email.lower()).first()
-    if user is None or not verify_pin(body.pin, user.pin_hash):
+    email = body.email.lower()
+    if login_locked(email):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many tries. Please wait 15 minutes.")
+    user = db.query(User).filter_by(email=email).first()
+    ok = user is not None and verify_pin(body.pin, user.pin_hash)
+    record_login(email, ok)
+    if not ok:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Email or PIN not recognised")
     return {"token": issue_token(user.id), "user": user_out(user)}
 
@@ -143,7 +192,7 @@ def register(body: RegisterIn, db: Session = Depends(get_db)) -> dict:
         birth_year=body.birth_year,
         pin_hash=hash_pin(body.pin),
         consented_at=utcnow(),
-        settings={},
+        settings=body.settings.model_dump(exclude_none=True, mode="json") if body.settings else {},
     )
     db.add(user)
     db.commit()
@@ -155,9 +204,17 @@ def me(user: User = Depends(current_user)) -> dict:
     return user_out(user)
 
 
+@app.patch("/me")
+def update_profile(body: ProfileIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(user, key, value)
+    db.commit()
+    return user_out(user)
+
+
 @app.patch("/me/settings")
 def update_settings(body: SettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    merged = {**(user.settings or {}), **body.model_dump(exclude_none=True)}
+    merged = {**(user.settings or {}), **body.model_dump(exclude_none=True, mode="json")}
     user.settings = merged
     db.add(user)
     db.commit()
@@ -169,6 +226,7 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
     """Delete my account and all my data (PIPEDA right to withdraw consent)."""
     for model in (Attempt, SafetyEvent, TrainingSession):
         db.query(model).filter_by(user_id=user.id).delete()
+    db.query(CareNote).filter((CareNote.patient_id == user.id) | (CareNote.author_id == user.id)).delete()
     db.query(CareLink).filter((CareLink.patient_id == user.id) | (CareLink.member_id == user.id)).delete()
     db.query(DomainLevel).filter_by(user_id=user.id).delete()
     db.delete(user)
@@ -276,6 +334,7 @@ def patients(user: User = Depends(current_user), db: Session = Depends(get_db)) 
                 "summary": prog["summary"],
                 "levels": {d["domain"]: d["level"] for d in prog["domains"]},
                 "recent_accuracy": {d["domain"]: d["recent_accuracy"] for d in prog["domains"]},
+                "flags": attention_flags(prog),
             }
         )
     return {"patients": out, "alerts": open_alerts(db, ids)}
@@ -344,6 +403,39 @@ def patient_sessions(
             }
         )
     return {"sessions": out}
+
+
+def _require_care_team(db: Session, user: User, patient_id: int) -> None:
+    if user.id == patient_id or user.role not in ("caregiver", "provider"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Care team only")
+    require_view(db, user, patient_id)
+
+
+def note_out(db: Session, note: CareNote) -> dict:
+    author = db.get(User, note.author_id)
+    return {
+        "id": note.id,
+        "text": note.text,
+        "created_at": note.created_at.isoformat(),
+        "author": author.name if author else "Former team member",
+        "author_role": author.role if author else None,
+    }
+
+
+@app.get("/patients/{patient_id}/notes")
+def list_notes(patient_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _require_care_team(db, user, patient_id)
+    notes = db.query(CareNote).filter_by(patient_id=patient_id).order_by(CareNote.created_at.desc()).all()
+    return {"notes": [note_out(db, n) for n in notes]}
+
+
+@app.post("/patients/{patient_id}/notes", status_code=201)
+def add_note(patient_id: int, body: NoteIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _require_care_team(db, user, patient_id)
+    note = CareNote(patient_id=patient_id, author_id=user.id, text=body.text.strip())
+    db.add(note)
+    db.commit()
+    return note_out(db, note)
 
 
 @app.post("/alerts/{alert_id}/acknowledge")

@@ -6,13 +6,13 @@ import {
 } from 'expo-audio';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { api, ApiError } from '@/api/client';
 import type { AnswerResponse, Summary, Turn, TurnResult } from '@/api/types';
-import { BigButton, Body, Card, Chip, ErrorText, Screen, Title, useType } from '@/components/ui';
+import { BackButton, BigButton, Body, Card, Chip, ErrorText, Pill, Screen, Title, useType } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
-import { colors, DOMAIN_COLORS, radius } from '@/lib/theme';
+import { colors, DOMAIN_COLORS, fonts, radius } from '@/lib/theme';
 import { speak, stopSpeaking } from '@/lib/voice';
 
 type Phase = 'starting' | 'speaking' | 'listening' | 'recording' | 'thinking' | 'done' | 'safety' | 'error';
@@ -42,6 +42,7 @@ export default function SessionScreen() {
   const [error, setError] = useState<string | null>(null);
   const [serverSpeech, setServerSpeech] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [paused, setPaused] = useState(false);
 
   const readyAt = useRef<number | null>(null);
   const firstActionAt = useRef<number | null>(null);
@@ -167,6 +168,16 @@ export default function SessionScreen() {
     return () => clearTimeout(id);
   }, [secondsLeft, phase, stopRecording]);
 
+  async function takeBreak() {
+    await stopSpeaking();
+    setPaused(true);
+  }
+
+  async function carryOn() {
+    setPaused(false);
+    if (turn) await present(turn);
+  }
+
   async function finishEarly() {
     await stopSpeaking();
     if (sessionId && phase !== 'done') await api.endSession(sessionId).catch(() => undefined);
@@ -199,8 +210,8 @@ export default function SessionScreen() {
         {summary.domains.map((d) => (
           <Card key={d.domain} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View style={[styles.dot, { backgroundColor: DOMAIN_COLORS[d.domain] }]} />
-            <Text style={{ flex: 1, fontSize: t.body, color: colors.ink }}>{d.label}</Text>
-            <Text style={{ fontSize: t.small, color: colors.inkSoft }}>
+            <Text style={{ flex: 1, fontSize: t.body, fontFamily: fonts.medium, color: colors.ink }}>{d.label}</Text>
+            <Text style={{ fontSize: t.small, fontFamily: fonts.regular, color: colors.inkSoft }}>
               {d.level_end > d.level_start ? 'Moved up a level ⬆' : d.accuracy >= 0.8 ? 'Strong work' : 'Good practice'}
             </Text>
           </Card>
@@ -213,13 +224,45 @@ export default function SessionScreen() {
 
   const canAnswer = phase === 'listening' || phase === 'recording';
 
+  if (paused) {
+    return (
+      <Screen>
+        <Title>Taking a break</Title>
+        <Card>
+          <Body>Rest as long as you like. Have a sip of water, stretch, and come back when you are ready.</Body>
+          <Body soft>Your place is saved{turn && turn.index > 0 ? ` at exercise ${turn.index} of ${turn.total}` : ''}.</Body>
+        </Card>
+        <BigButton icon="▶" label="Carry on" onPress={carryOn} />
+        <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+      </Screen>
+    );
+  }
+
+  const listening = phase === 'recording';
+  const statusText =
+    phase === 'starting'
+      ? 'Getting your session ready…'
+      : phase === 'speaking'
+        ? 'Anciana is speaking…'
+        : phase === 'listening'
+          ? serverSpeech
+            ? 'Your turn. Tap to answer.'
+            : 'Your turn. Type your answer below.'
+          : phase === 'recording'
+            ? 'Listening… tap again when you finish'
+            : phase === 'thinking'
+              ? 'One moment…'
+              : '';
+
   return (
     <Screen>
+      <BackButton label="Finish for today" onPress={finishEarly} />
+      <Pill label="Session In Progress" />
       <View style={styles.header}>
-        <Text style={{ fontSize: t.small, color: accent, fontWeight: '700' }}>
+        <Text style={{ fontSize: t.small, fontFamily: fonts.black, color: accent }}>
           {turn ? `${turn.domain_label}${turn.phase === 'setup' ? ' · remember these' : ''}` : ' '}
         </Text>
-        <Text style={{ fontSize: t.small, color: colors.inkSoft }}>
+        <Text style={{ fontSize: t.small, fontFamily: fonts.regular, color: colors.inkSoft }}>
           {turn && turn.index > 0 ? `${turn.index} of ${turn.total}` : ''}
         </Text>
       </View>
@@ -227,30 +270,35 @@ export default function SessionScreen() {
         <View
           style={[
             styles.fill,
-            { width: `${turn ? (Math.max(turn.index - 1, 0) / turn.total) * 100 : 0}%`, backgroundColor: accent },
+            { width: `${turn ? (Math.max(turn.index - 1, 0) / turn.total) * 100 : 0}%`, backgroundColor: colors.olive },
           ]}
         />
       </View>
+
+      <Image
+        source={require('../../../assets/design/coach.png')}
+        style={[styles.coach, phase === 'speaking' && { opacity: 1 }, phase !== 'speaking' && { opacity: 0.92 }]}
+        accessibilityLabel="Anciana"
+      />
 
       {lastResult && phase !== 'starting' && (
         <View
           accessibilityLiveRegion="polite"
           style={[styles.feedback, { borderColor: FEEDBACK[label(lastResult)].color }]}
         >
-          <Text style={{ fontSize: t.small, color: FEEDBACK[label(lastResult)].color, fontWeight: '700' }}>
+          <Text style={{ fontSize: t.small, fontFamily: fonts.black, color: FEEDBACK[label(lastResult)].color }}>
             {FEEDBACK[label(lastResult)].icon} {FEEDBACK[label(lastResult)].text}
           </Text>
         </View>
       )}
 
-      <Card style={{ borderLeftWidth: 6, borderLeftColor: accent }}>
-        {phase === 'starting' ? (
-          <Body soft>Getting your session ready…</Body>
-        ) : (
-          <Text accessibilityLiveRegion="polite" style={{ fontSize: t.title * 0.95, lineHeight: t.title * 1.35, color: colors.ink }}>
-            {turn?.display_text ?? turn?.text}
-          </Text>
-        )}
+      <Card>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ fontSize: t.title * 0.9, lineHeight: t.title * 1.3, fontFamily: fonts.medium, color: colors.ink }}
+        >
+          {phase === 'starting' ? 'Getting your session ready…' : (turn?.display_text ?? turn?.text)}
+        </Text>
         {turn && (
           <BigButton
             kind="quiet"
@@ -262,25 +310,25 @@ export default function SessionScreen() {
         )}
       </Card>
 
-      <Text accessibilityLiveRegion="polite" style={{ fontSize: t.body, color: colors.inkSoft, textAlign: 'center' }}>
-        {phase === 'speaking' && 'Anciana is speaking…'}
-        {phase === 'listening' && 'Your turn'}
-        {phase === 'recording' && 'Listening… tap again when you finish'}
-        {phase === 'thinking' && 'One moment…'}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={listening ? "I'm done answering" : 'Tap to answer'}
+        accessibilityState={{ disabled: !serverSpeech || !canAnswer }}
+        disabled={!serverSpeech || !canAnswer}
+        onPress={listening ? stopRecording : startRecording}
+        style={({ pressed }) => [styles.wave, { opacity: !serverSpeech || !canAnswer ? 0.3 : pressed ? 0.6 : 1 }]}
+      >
+        <Image
+          source={require('../../../assets/design/waveform.png')}
+          style={[styles.waveImg, listening && { tintColor: colors.accent }]}
+        />
+      </Pressable>
+      <Text accessibilityLiveRegion="polite" style={{ fontSize: t.body, fontFamily: fonts.regular, color: colors.inkSoft, textAlign: 'center' }}>
+        {statusText}
         {secondsLeft != null && canAnswer ? `  ·  ${secondsLeft}s left` : ''}
       </Text>
 
-      {serverSpeech && (
-        <BigButton
-          icon={phase === 'recording' ? '⏹' : '🎙'}
-          label={phase === 'recording' ? "I'm done" : 'Tap to answer'}
-          kind={phase === 'recording' ? 'danger' : 'primary'}
-          disabled={!canAnswer}
-          onPress={phase === 'recording' ? stopRecording : startRecording}
-        />
-      )}
-
-      <Card>
+      <Card style={{ backgroundColor: colors.tile }}>
         <Body soft>{serverSpeech ? 'Or type your answer:' : 'Type your answer:'}</Body>
         <TextInput
           style={[styles.input, { fontSize: t.body }]}
@@ -291,6 +339,7 @@ export default function SessionScreen() {
           }}
           editable={canAnswer}
           placeholder="Your answer"
+          placeholderTextColor={colors.inkSoft}
           accessibilityLabel="Your answer"
           onSubmitEditing={() => submitText(typed)}
           returnKeyType="send"
@@ -298,7 +347,7 @@ export default function SessionScreen() {
         <BigButton label="Send" onPress={() => submitText(typed)} disabled={!canAnswer || !typed.trim()} />
         {turn && turn.hints.length > 0 && canAnswer && (
           <View style={{ gap: 8 }}>
-            <Text style={{ fontSize: t.small * 0.9, color: colors.inkSoft }}>Demo answers:</Text>
+            <Text style={{ fontSize: t.tiny, fontFamily: fonts.medium, color: colors.inkSoft }}>Demo answers:</Text>
             <View style={styles.chips}>
               {turn.hints.map((h) => (
                 <Chip key={h} label={h} onPress={() => submitText(h)} />
@@ -312,7 +361,16 @@ export default function SessionScreen() {
       {phase === 'error' ? (
         <BigButton kind="secondary" label="Back to home" onPress={() => router.replace('/home')} />
       ) : (
-        <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+        <>
+          <BigButton
+            kind="secondary"
+            icon="☕"
+            label="Take a break"
+            disabled={phase === 'recording' || phase === 'thinking' || phase === 'starting'}
+            onPress={takeBreak}
+          />
+          <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+        </>
       )}
     </Screen>
   );
@@ -320,11 +378,14 @@ export default function SessionScreen() {
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between' },
+  coach: { width: 220, height: 220, alignSelf: 'center' },
+  wave: { alignSelf: 'center', padding: 8 },
+  waveImg: { width: 137, height: 80 },
   track: { height: 8, borderRadius: 4, backgroundColor: colors.chip, overflow: 'hidden' },
   fill: { height: 8 },
   feedback: { alignSelf: 'flex-start', borderWidth: 2, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6 },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     borderRadius: radius,
     borderWidth: 1,
     borderColor: colors.line,

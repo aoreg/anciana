@@ -6,7 +6,7 @@ Falls are the leading cause of injury among older Canadians, and the months of r
 
 | Participant app (iOS, Android, web) | | |
 |---|---|---|
-| <img src="docs/screenshots/app-home.png" width="230" alt="Home screen"> | <img src="docs/screenshots/app-session.png" width="230" alt="Voice session"> | <img src="docs/screenshots/app-progress.png" width="230" alt="Progress"> |
+| <img src="docs/screenshots/app-home.png" width="230" alt="Today screen"> | <img src="docs/screenshots/app-session.png" width="230" alt="Voice session"> | <img src="docs/screenshots/app-progress.png" width="230" alt="Metrics"> |
 
 | Care portal for clinicians and caregivers |
 |---|
@@ -29,6 +29,8 @@ flowchart LR
     engine --> db[("PostgreSQL")]
     db --> portal["Care portal<br/>React"]
 ```
+
+Backend system design, with architecture, request flow and data model diagrams: [services/api/README.md](services/api/README.md).
 
 **The engine scores; the LLM only talks.** Every exercise is generated with its own answer key, so speed, accuracy and consistency are measured deterministically and are explainable to a clinician. The LLM turns each item into warm, natural speech and gives feedback, under a guardrail: if its rephrasing drops any fact the exercise depends on (a word to remember, a number in a sum), the API falls back to a template. A session never depends on the model behaving.
 
@@ -108,13 +110,13 @@ The suite generates items at every level in every domain and checks that correct
 ## Repository layout
 
 ```
-services/api/          FastAPI backend
+services/api/          FastAPI backend (system design: services/api/README.md)
   anciana/engine/      exercise generators, transcript parsing, scoring, adaptation
   anciana/llm/         conversation providers (offline templates, Azure OpenAI)
   anciana/speech/      speech providers (on-device fallback, Azure AI Speech)
   anciana/sessions.py  session orchestration
   anciana/safety.py    distress screening
-apps/mobile/           Expo (React Native) participant app: iOS, Android, web
+apps/mobile/           Expo (React Native) participant app: iOS, Android, web, built from the Figma design
 apps/portal/           React care portal for clinicians and caregivers
 docs/                  setup guides and screenshots
 ```

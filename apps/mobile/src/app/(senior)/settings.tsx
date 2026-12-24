@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { TextInput, View } from 'react-native';
 
 import { api } from '@/api/client';
-import { BigButton, Body, Card, ErrorText, Screen, Title } from '@/components/ui';
+import { BackButton, BigButton, Body, Card, ErrorText, Screen, Title } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { colors, fonts, radius } from '@/lib/theme';
 import { speak } from '@/lib/voice';
 
 const TEXT_SIZES = [
@@ -23,6 +24,16 @@ export default function Settings() {
   const { user, textScale, speechRate, updateUser, signOut } = useAuth();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState(user?.name ?? '');
+
+  async function saveName() {
+    if (!name.trim() || name.trim() === user?.name) return;
+    try {
+      updateUser(await api.updateProfile({ name: name.trim() }));
+    } catch {
+      setError('Could not save your name.');
+    }
+  }
 
   async function save(patch: { text_scale?: number; speech_rate?: number }) {
     try {
@@ -40,8 +51,30 @@ export default function Settings() {
   }
 
   return (
-    <Screen>
-      <Title>Settings</Title>
+    <Screen tabs>
+      <BackButton />
+      <Title>Edit profile</Title>
+      <Card>
+        <Body>Your name</Body>
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          onBlur={saveName}
+          onSubmitEditing={saveName}
+          accessibilityLabel="Your name"
+          style={{
+            borderWidth: 2,
+            borderColor: colors.black,
+            borderRadius: radius,
+            paddingHorizontal: 14,
+            minHeight: 52,
+            fontSize: 19,
+            fontFamily: fonts.regular,
+            color: colors.black,
+            backgroundColor: colors.surface,
+          }}
+        />
+      </Card>
       <Card>
         <Body>Text size</Body>
         <View style={{ gap: 10 }}>
@@ -85,7 +118,6 @@ export default function Settings() {
           <BigButton kind="quiet" label="Delete my account and data" onPress={() => setConfirmDelete(true)} />
         )}
       </Card>
-      <BigButton kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
 }
