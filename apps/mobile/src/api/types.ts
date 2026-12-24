@@ -5,7 +5,35 @@ export interface User {
   name: string;
   email: string;
   role: Role;
-  settings: { text_scale?: number; speech_rate?: number };
+  birth_year?: number | null;
+  joined?: string | null;
+  settings: Settings;
+}
+
+export interface Settings {
+  text_scale?: number;
+  speech_rate?: number;
+  gender?: 'female' | 'male' | 'other';
+  weight?: number;
+  weight_unit?: 'kg' | 'lb';
+  height?: number;
+  height_unit?: 'cm' | 'ft';
+  contact_name?: string;
+  contact_phone?: string;
+  contact_email?: string;
+  target_date?: string;
+}
+
+export interface Bucket {
+  start: string;
+  end: string;
+  sessions: number;
+  active_days: number;
+  minutes: number;
+  accuracy: number | null;
+  consistency: number | null;
+  speed: number | null;
+  domains: Record<string, { attempts: number; accuracy: number | null }>;
 }
 
 export interface Turn {
@@ -77,6 +105,8 @@ export interface Progress {
     last_session: string | null;
   };
   domains: DomainProgress[];
+  weekly: Bucket[];
+  monthly: Bucket[];
 }
 
 export interface PatientRow {

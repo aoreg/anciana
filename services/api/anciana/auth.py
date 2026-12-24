@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import time
+from collections import defaultdict, deque
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -21,6 +22,9 @@ from .config import get_settings
 from .db import CareLink, User, get_db
 
 TOKEN_TTL_S = 30 * 24 * 3600
+MAX_FAILED_LOGINS = 5
+LOCKOUT_WINDOW_S = 15 * 60
+_failed_logins: dict[str, deque[float]] = defaultdict(deque)
 _bearer = HTTPBearer(auto_error=False)
 
 
@@ -34,6 +38,23 @@ def verify_pin(pin: str, stored: str) -> bool:
     salt_hex, digest_hex = stored.split(":")
     digest = hashlib.scrypt(pin.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
     return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+def login_locked(email: str, now: float | None = None) -> bool:
+    """A 4-digit PIN has only 10,000 values, so repeated failures lock the account for a while.
+    In-process memory: fine for one API instance; move to Redis or the database when scaling out."""
+    now = now or time.time()
+    attempts = _failed_logins[email]
+    while attempts and attempts[0] < now - LOCKOUT_WINDOW_S:
+        attempts.popleft()
+    return len(attempts) >= MAX_FAILED_LOGINS
+
+
+def record_login(email: str, ok: bool) -> None:
+    if ok:
+        _failed_logins.pop(email, None)
+    else:
+        _failed_logins[email].append(time.time())
 
 
 def _sign(payload: bytes) -> str:

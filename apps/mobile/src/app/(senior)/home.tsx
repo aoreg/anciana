@@ -1,31 +1,24 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
 import type { Progress } from '@/api/types';
-import { BigButton, Body, Card, Screen, Stat, useType } from '@/components/ui';
+import { Screen, Wordmark, useType } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
-import { getItem } from '@/lib/storage';
-import { colors } from '@/lib/theme';
-
-import { WELCOMED_KEY } from './welcome';
+import { colors, fonts } from '@/lib/theme';
 
 function greeting() {
   const h = new Date().getHours();
-  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  return h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening';
 }
 
-export default function Home() {
+/** Today: greet the user and start a session by tapping Anciana. */
+export default function Today() {
   const { user } = useAuth();
   const t = useType();
+  const greetSize = Math.min(t.title, 27);
   const [progress, setProgress] = useState<Progress | null>(null);
-
-  useEffect(() => {
-    getItem(WELCOMED_KEY).then((v) => {
-      if (!v) router.replace('/welcome');
-    });
-  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -36,35 +29,65 @@ export default function Home() {
   const first = user?.name.split(' ')[0] ?? '';
   const today = new Date().toISOString().slice(0, 10);
   const doneToday = progress?.summary.last_session === today;
+  const streak = progress?.summary.day_streak ?? 0;
 
   return (
-    <Screen>
-      <View style={{ gap: 4, marginTop: 12 }}>
-        <Text style={{ fontSize: t.hero, fontWeight: '800', color: colors.ink }}>
-          {greeting()}, {first}
-        </Text>
-        <Body soft>{doneToday ? "You've done today's session. Lovely work." : 'Ready for a few minutes of brain exercise?'}</Body>
+    <Screen tabs>
+      <View style={styles.top}>
+        <Wordmark />
+        <Pressable accessibilityRole="button" accessibilityLabel="Your profile" hitSlop={12} onPress={() => router.replace('/you')}>
+          <Image source={require('../../../assets/design/profile-icon.png')} style={styles.profileIcon} />
+        </Pressable>
       </View>
 
-      <BigButton
-        icon="🎙"
-        label={doneToday ? 'Practise again' : "Start today's session"}
-        onPress={() => router.push('/session')}
-        accessibilityHint="Starts a spoken session of about 15 minutes"
-      />
+      <View style={styles.greetRow}>
+        <Image source={require('../../../assets/design/user-photo.png')} style={styles.photo} accessibilityIgnoresInvertColors />
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.greet, { fontSize: greetSize }]}>
+            {greeting()} <Text style={{ color: colors.accent }}>{first}</Text>!
+          </Text>
+          <Text style={[styles.greet, { fontSize: greetSize }]}>{doneToday ? 'Lovely work today.' : 'Let’s get started.'}</Text>
+        </View>
+      </View>
 
-      {progress && (
-        <Card>
-          <View style={{ flexDirection: 'row' }}>
-            <Stat value={String(progress.summary.day_streak)} label="day streak" />
-            <Stat value={String(progress.summary.sessions_this_week)} label="sessions this week" />
-            <Stat value={String(progress.summary.total_minutes)} label="minutes in total" />
-          </View>
-        </Card>
-      )}
-
-      <BigButton kind="secondary" icon="📈" label="My progress" onPress={() => router.push('/progress')} />
-      <BigButton kind="secondary" icon="⚙️" label="Settings" onPress={() => router.push('/settings')} />
+      <View style={styles.coachWrap}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={doneToday ? 'Practise again with Anciana' : "Start today's session with Anciana"}
+          accessibilityHint="Starts a spoken session of about 15 minutes"
+          onPress={() => router.push('/session')}
+          style={({ pressed }) => [styles.coachRing, { transform: [{ scale: pressed ? 0.97 : 1 }] }]}
+        >
+          <Image source={require('../../../assets/design/coach.png')} style={styles.coach} />
+        </Pressable>
+        <Text style={[styles.hint, { fontSize: t.small }]}>
+          {doneToday ? 'Tap Anciana to practise again' : 'Tap Anciana to start today’s session'}
+        </Text>
+        {streak > 1 && <Text style={[styles.streak, { fontSize: t.tiny }]}>{streak}-day streak</Text>}
+      </View>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  profileIcon: { width: 30, height: 31, borderRadius: 11, opacity: 0.5 },
+  greetRow: { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 4 },
+  photo: { width: 91, height: 84, borderRadius: 42 },
+  greet: { fontFamily: fonts.black, color: colors.ink, lineHeight: 34 },
+  coachWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 24 },
+  coachRing: {
+    width: 250,
+    height: 250,
+    borderRadius: 125,
+    borderWidth: 5,
+    borderColor: colors.black,
+    backgroundColor: colors.cream,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  coach: { width: 200, height: 200 },
+  hint: { fontFamily: fonts.medium, color: colors.ink },
+  streak: { fontFamily: fonts.black, color: colors.olive, textTransform: 'uppercase', letterSpacing: 0.8 },
+});

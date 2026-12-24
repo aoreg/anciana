@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 
-import type { AnswerResponse, Health, Progress, PatientRow, Alert, Turn, User } from './types';
+import type { Alert, AnswerResponse, Health, PatientRow, Progress, Settings, Turn, User } from './types';
 
 // Set EXPO_PUBLIC_API_URL to your computer's LAN address (e.g. http://192.168.1.20:8000) when
 // running on a phone. The Android emulator reaches the host computer at 10.0.2.2.
@@ -52,13 +52,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, pin }),
     }),
-  register: (body: { email: string; pin: string; name: string; consent: boolean }) =>
+  register: (body: {
+    email: string;
+    pin: string;
+    name: string;
+    consent: boolean;
+    birth_year?: number;
+    settings?: Settings;
+  }) =>
     request<{ token: string; user: User }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ ...body, role: 'senior' }),
     }),
   me: () => request<User>('/me'),
-  updateSettings: (settings: User['settings']) =>
+  updateProfile: (body: { name?: string; birth_year?: number }) =>
+    request<User>('/me', { method: 'PATCH', body: JSON.stringify(body) }),
+  updateSettings: (settings: Settings) =>
     request<User>('/me/settings', { method: 'PATCH', body: JSON.stringify(settings) }),
   deleteAccount: () => request<void>('/me', { method: 'DELETE' }),
 

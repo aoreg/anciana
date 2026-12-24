@@ -31,3 +31,14 @@ def test_attention_flags_rules():
     prog["summary"]["last_session"] = "2026-12-19"
     flags = attention_flags(prog, today)
     assert flags == [{"kind": "declining", "text": "Memory level down 3 in 2 weeks"}]
+
+
+def test_seeded_buckets_cover_recent_training(db):
+    seed_demo(db, random.Random(3))
+    eleanor = db.query(User).filter_by(email="eleanor@demo.anciana.app").one()
+    prog = progress_for(db, eleanor)
+    assert sum(w["sessions"] for w in prog["weekly"]) >= 10
+    recent = prog["weekly"][-2]
+    assert recent["accuracy"] is not None and 0 <= recent["consistency"] <= 1
+    assert sum(d["attempts"] for d in recent["domains"].values()) > 0
+    assert sum(m["sessions"] for m in prog["monthly"]) == prog["summary"]["sessions_completed"]

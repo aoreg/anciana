@@ -1,37 +1,55 @@
-// Designed for older eyes: warm, high-contrast colours, large type, big touch targets.
+// Anciana design tokens, taken from the Figma file "Anciana" (olive and cream palette,
+// Zen Antique Soft wordmark, Roboto UI type). Large type and touch targets for older eyes.
 
 export const colors = {
-  background: '#F7F3EC',
+  background: '#FFFFFF',
   surface: '#FFFFFF',
-  ink: '#1D2433',
-  inkSoft: '#4A5266',
-  primary: '#2F5D8C',
-  primaryInk: '#FFFFFF',
-  accent: '#C8743A',
+  cream: '#FEFAE0',
+  ink: '#283618',
+  inkSoft: '#5A6150',
+  black: '#000000',
+  primary: '#283618',
+  primaryInk: '#FFFEFE',
+  olive: '#606C38',
+  accent: '#D7342C',
+  action: '#649AEA',
+  tile: '#ECF1F9',
   good: '#2E7D4F',
   warn: '#B7791F',
   danger: '#B3261E',
-  line: '#E2DACD',
-  chip: '#EEE7DA',
+  missed: '#F27676',
+  line: '#283618',
+  hairline: '#D9D4BE',
+  chip: '#FEFAE0',
 };
 
+/** One fixed colour per domain, used across every chart (validated for colour-blind separation). */
 export const DOMAIN_COLORS: Record<string, string> = {
-  memory: '#2F5D8C',
-  attention: '#C8743A',
-  executive: '#2E7D4F',
-  language: '#7B4BA0',
-  visual: '#A23B5C',
+  memory: '#4472C4',
+  attention: '#ED7D31',
+  executive: '#8E8E8E',
+  language: '#E0A800',
+  visual: '#5B9BD5',
 };
 
-export const radius = 18;
+export const fonts = {
+  brand: 'ZenAntiqueSoft_400Regular',
+  regular: 'Roboto_400Regular',
+  medium: 'Roboto_500Medium',
+  bold: 'Roboto_700Bold',
+  black: 'Roboto_900Black',
+};
+
+export const radius = 20;
 
 export function type(scale: number) {
   return {
-    hero: 34 * scale,
-    title: 26 * scale,
-    body: 21 * scale,
-    small: 17 * scale,
+    hero: 30 * scale,
+    title: 25 * scale,
+    body: 19 * scale,
+    small: 16 * scale,
+    tiny: 13 * scale,
   };
 }
 
-export const MIN_TOUCH = 64;
+export const MIN_TOUCH = 56;
