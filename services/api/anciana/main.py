@@ -32,7 +32,7 @@ from .db import (
 )
 from .llm import ConversationProvider, get_provider
 from .progress import attention_flags, open_alerts, progress_for
-from .seed import seed_demo
+from .seed import seed_demo, seed_quick_accounts
 from .sessions import SessionRunner
 from .speech import SpeechProvider, get_speech
 
@@ -49,6 +49,8 @@ async def lifespan(app: FastAPI):
         with session_factory()() as db:
             if seed_demo(db):
                 log.info("Seeded demo accounts (PIN 1234)")
+            if seed_quick_accounts(db):
+                log.info("Seeded user@anciana.app and caretaker@anciana.app (PIN 123)")
     yield
 
 
@@ -92,10 +94,11 @@ def runner(
 
 class LoginIn(BaseModel):
     email: EmailStr
-    pin: str = Field(min_length=4, max_length=6, pattern=r"^\d+$")
+    pin: str = Field(min_length=3, max_length=6, pattern=r"^\d+$")  # 3 digits only for seeded demo logins
 
 
 class RegisterIn(LoginIn):
+    pin: str = Field(min_length=4, max_length=6, pattern=r"^\d+$")
     name: str = Field(min_length=1, max_length=120)
     role: str = Field(default="senior", pattern="^(senior|caregiver|provider)$")
     birth_year: int | None = Field(default=None, ge=1900, le=2030)

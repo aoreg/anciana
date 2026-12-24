@@ -13,8 +13,8 @@ const DOMAIN_SHORT: Record<string, string> = {
   visual: 'Visual',
 };
 const DEMO = [
-  { email: 'dr.shah@demo.anciana.app', label: 'Dr. Priya Shah (provider)' },
-  { email: 'maria@demo.anciana.app', label: 'Maria Reid (caregiver)' },
+  { email: 'caretaker@anciana.app', pin: '123', label: 'Caretaker (password 123)' },
+  { email: 'dr.shah@demo.anciana.app', pin: '1234', label: 'Dr. Priya Shah, provider (PIN 1234)' },
 ];
 
 function Login({ onLogin }: { onLogin: (u: User) => void }) {
@@ -53,9 +53,9 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
         <button type="submit">Sign in</button>
       </form>
       <div className="demo">
-        <p className="muted">Demo accounts (PIN 1234)</p>
+        <p className="muted">Demo accounts</p>
         {DEMO.map((d) => (
-          <button key={d.email} className="secondary" onClick={() => go(d.email, '1234')}>
+          <button key={d.email} className="secondary" onClick={() => go(d.email, d.pin)}>
             {d.label}
           </button>
         ))}

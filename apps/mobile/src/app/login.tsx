@@ -13,9 +13,8 @@ import { colors, fonts, radius } from '@/lib/theme';
 type Step = 'welcome' | 'signin' | 'register' | 'profile';
 
 const DEMO_ACCOUNTS = [
-  { email: 'eleanor@demo.anciana.app', label: 'Eleanor (participant)' },
-  { email: 'maria@demo.anciana.app', label: 'Maria (caregiver)' },
-  { email: 'dr.shah@demo.anciana.app', label: 'Dr. Shah (provider)' },
+  { email: 'user@anciana.app', pin: '123', label: 'User' },
+  { email: 'caretaker@anciana.app', pin: '123', label: 'Caretaker' },
 ];
 
 export default function Login() {
@@ -200,7 +199,7 @@ export default function Login() {
         <Image source={require('../../assets/design/icon-lock.png')} style={styles.icon} />
         <TextInput
           style={[styles.lineInput, { fontSize: t.body }]}
-          placeholder={registering ? 'Choose a 4-digit PIN' : '4-digit PIN'}
+          placeholder={registering ? 'Choose a 4-digit PIN' : 'PIN'}
           placeholderTextColor={colors.inkSoft}
           accessibilityLabel="PIN"
           value={pin}
@@ -218,15 +217,17 @@ export default function Login() {
         kind="action"
         label="Next"
         loading={busy}
-        disabled={!email.trim() || pin.length < 4}
+        disabled={!email.trim() || pin.length < (registering ? 4 : 3)}
         onPress={() => (registering ? go('profile') : signInWith())}
       />
 
       {!registering && (
         <View style={{ gap: 10, marginTop: 24 }}>
-          <Text style={{ fontSize: t.small, fontFamily: fonts.medium, color: colors.inkSoft }}>Try the demo (PIN 1234)</Text>
+          <Text style={{ fontSize: t.small, fontFamily: fonts.medium, color: colors.inkSoft }}>
+            Try the demo (password 123)
+          </Text>
           {DEMO_ACCOUNTS.map((a) => (
-            <BigButton key={a.email} kind="secondary" label={a.label} onPress={() => signInWith(a.email, '1234')} />
+            <BigButton key={a.email} kind="secondary" label={a.label} onPress={() => signInWith(a.email, a.pin)} />
           ))}
         </View>
       )}

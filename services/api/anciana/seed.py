@@ -2,7 +2,8 @@
 
 History is produced by running the real engine with a simulated user whose skill grows over
 time, so charts in the app and portal show realistic adaptive-difficulty behaviour.
-All demo accounts use PIN 1234.
+The four named demo accounts use PIN 1234. The two quick-login accounts
+(user@anciana.app, caretaker@anciana.app) use PIN 123.
 """
 
 from __future__ import annotations
@@ -22,6 +23,10 @@ from .sessions import SessionRunner
 from .speech import NoServerSpeech
 
 DEMO_PIN = "1234"
+
+QUICK_PIN = "123"
+QUICK_USER = "user@anciana.app"
+QUICK_CARETAKER = "caretaker@anciana.app"
 
 DEMO_PEOPLE = [
     # email, name, role, birth_year
@@ -152,4 +157,54 @@ def seed_demo(db: Session, rng: random.Random | None = None) -> bool:
         )
     )
     db.commit()
+    return True
+
+
+def seed_quick_accounts(db: Session, rng: random.Random | None = None) -> bool:
+    """One participant and one caretaker for fast demos. Returns False if they already exist."""
+    if db.query(User).filter_by(email=QUICK_USER).first():
+        return False
+    rng = rng or random.Random(7)
+    now = datetime.now(UTC)
+    user = User(
+        email=QUICK_USER,
+        name="Elizabeth Moore",
+        role="senior",
+        birth_year=1951,
+        pin_hash=hash_pin(QUICK_PIN),
+        consented_at=now,
+        settings={"text_scale": 1.15, "speech_rate": 0.9},
+    )
+    caretaker = User(
+        email=QUICK_CARETAKER,
+        name="Sam Moore",
+        role="caregiver",
+        birth_year=1979,
+        pin_hash=hash_pin(QUICK_PIN),
+        consented_at=now,
+        settings={},
+    )
+    db.add_all([user, caretaker])
+    db.flush()
+    user.settings = {**user.settings, "contact_name": caretaker.name, "contact_email": QUICK_CARETAKER}
+    db.add(CareLink(patient_id=user.id, member_id=caretaker.id, relationship_label="Son"))
+    george = db.query(User).filter_by(email="george@demo.anciana.app").first()
+    if george:  # gives the caretaker a second person, with an open alert and a check-in flag
+        db.add(CareLink(patient_id=george.id, member_id=caretaker.id, relationship_label="Neighbour"))
+    db.commit()
+    _simulate_history(
+        db,
+        user,
+        days=30,
+        sessions_per_week=7,  # every day, so the streak counter shows a real streak
+        start_skill={
+            Domain.MEMORY: 2.0,
+            Domain.ATTENTION: 2.5,
+            Domain.EXECUTIVE: 2.0,
+            Domain.LANGUAGE: 3.0,
+            Domain.VISUAL: 2.5,
+        },
+        growth=3.0,
+        rng=rng,
+    )
     return True

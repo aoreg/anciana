@@ -1,5 +1,6 @@
-// Anciana design tokens, taken from the Figma file "Anciana" (olive and cream palette,
-// Zen Antique Soft wordmark, Roboto UI type). Large type and touch targets for older eyes.
+// Anciana design tokens from the Figma file "Anciana": olive and cream palette, Zen Antique Soft
+// wordmark. UI type is Nunito, chosen over the design's Roboto for a warmer feel.
+// Large type and touch targets for older eyes.
 
 export const colors = {
   background: '#FFFFFF',
@@ -34,10 +35,10 @@ export const DOMAIN_COLORS: Record<string, string> = {
 
 export const fonts = {
   brand: 'ZenAntiqueSoft_400Regular',
-  regular: 'Roboto_400Regular',
-  medium: 'Roboto_500Medium',
-  bold: 'Roboto_700Bold',
-  black: 'Roboto_900Black',
+  regular: 'Nunito_400Regular',
+  medium: 'Nunito_600SemiBold',
+  bold: 'Nunito_700Bold',
+  black: 'Nunito_800ExtraBold',
 };
 
 export const radius = 20;
