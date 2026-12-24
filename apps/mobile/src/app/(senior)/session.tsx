@@ -42,6 +42,7 @@ export default function SessionScreen() {
   const [error, setError] = useState<string | null>(null);
   const [serverSpeech, setServerSpeech] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [paused, setPaused] = useState(false);
 
   const readyAt = useRef<number | null>(null);
   const firstActionAt = useRef<number | null>(null);
@@ -167,6 +168,16 @@ export default function SessionScreen() {
     return () => clearTimeout(id);
   }, [secondsLeft, phase, stopRecording]);
 
+  async function takeBreak() {
+    await stopSpeaking();
+    setPaused(true);
+  }
+
+  async function carryOn() {
+    setPaused(false);
+    if (turn) await present(turn);
+  }
+
   async function finishEarly() {
     await stopSpeaking();
     if (sessionId && phase !== 'done') await api.endSession(sessionId).catch(() => undefined);
@@ -212,6 +223,20 @@ export default function SessionScreen() {
   }
 
   const canAnswer = phase === 'listening' || phase === 'recording';
+
+  if (paused) {
+    return (
+      <Screen>
+        <Title>Taking a break</Title>
+        <Card>
+          <Body>Rest as long as you like. Have a sip of water, stretch, and come back when you are ready.</Body>
+          <Body soft>Your place is saved{turn && turn.index > 0 ? ` at exercise ${turn.index} of ${turn.total}` : ''}.</Body>
+        </Card>
+        <BigButton icon="▶" label="Carry on" onPress={carryOn} />
+        <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -312,7 +337,16 @@ export default function SessionScreen() {
       {phase === 'error' ? (
         <BigButton kind="secondary" label="Back to home" onPress={() => router.replace('/home')} />
       ) : (
-        <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+        <>
+          <BigButton
+            kind="secondary"
+            icon="☕"
+            label="Take a break"
+            disabled={phase === 'recording' || phase === 'thinking' || phase === 'starting'}
+            onPress={takeBreak}
+          />
+          <BigButton kind="quiet" label="Finish for today" onPress={finishEarly} />
+        </>
       )}
     </Screen>
   );

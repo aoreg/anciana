@@ -1,4 +1,5 @@
 import random
+from datetime import date
 
 from anciana.db import TrainingSession, User
 from anciana.progress import progress_for
@@ -15,3 +16,18 @@ def test_seed_builds_improving_history(db):
     assert prog["summary"]["sessions_completed"] == sessions
     mean_level = sum(d["level"] for d in prog["domains"]) / 5
     assert mean_level >= 3  # simulated skill growth should lift levels above the start
+
+
+def test_attention_flags_rules():
+    from anciana.progress import attention_flags
+
+    today = date(2026, 12, 20)
+    dom = {"label": "Memory", "recent_accuracy": 0.3, "attempts": 8, "series": []}
+    prog = {"summary": {"last_session": "2026-12-10"}, "domains": [dom]}
+    kinds = [f["kind"] for f in attention_flags(prog, today)]
+    assert kinds == ["inactive", "struggling"]
+
+    dom["series"] = [{"date": "2026-12-12", "level": 6}, {"date": "2026-12-19", "level": 3}]
+    prog["summary"]["last_session"] = "2026-12-19"
+    flags = attention_flags(prog, today)
+    assert flags == [{"kind": "declining", "text": "Memory level down 3 in 2 weeks"}]

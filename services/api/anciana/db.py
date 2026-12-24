@@ -121,6 +121,18 @@ class SafetyEvent(Base):
     acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class CareNote(Base):
+    """A clinician's or caregiver's note about a participant. Visible to the care team only."""
+
+    __tablename__ = "care_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 _engine = None
 _SessionLocal: sessionmaker[Session] | None = None
 

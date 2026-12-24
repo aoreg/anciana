@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import { api, type Alert, type PatientRow, type Progress, type SessionRow, type User } from './api';
+import { api, type Alert, type Note, type PatientRow, type Progress, type SessionRow, type User } from './api';
 import { DomainChart } from './charts';
 
 const pct = (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v * 100)}%`);
@@ -92,6 +92,7 @@ function PatientTable({ patients, onOpen }: { patients: PatientRow[]; onOpen: (i
       <thead>
         <tr>
           <th>Participant</th>
+          <th>Check-in</th>
           <th>Last session</th>
           <th className="num">This week</th>
           <th className="num">Streak</th>
@@ -111,6 +112,17 @@ function PatientTable({ patients, onOpen }: { patients: PatientRow[]; onOpen: (i
                 {p.relationship}
                 {p.birth_year ? ` · born ${p.birth_year}` : ''}
               </div>
+            </td>
+            <td>
+              {p.flags.length ? (
+                p.flags.map((f) => (
+                  <span key={f.text} className={`flag flag-${f.kind}`}>
+                    {f.text}
+                  </span>
+                ))
+              ) : (
+                <span className="flag flag-ok">On track</span>
+              )}
             </td>
             <td>{p.summary.last_session ?? 'Never'}</td>
             <td className="num">{p.summary.sessions_this_week}</td>
@@ -187,6 +199,76 @@ function SessionList({ sessions }: { sessions: SessionRow[] }) {
   );
 }
 
+function toCsv(sessions: SessionRow[]): string {
+  const esc = (v: unknown) => {
+    const t = v == null ? '' : String(v);
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const rows = [['session_id', 'started_at', 'phase', 'domain', 'level', 'level_after', 'accuracy', 'latency_s', 'prompt', 'answer']];
+  for (const s of sessions)
+    for (const t of s.turns)
+      rows.push([s.id, s.started_at, t.phase, t.domain, t.level, t.level_after, t.accuracy, t.latency_s, t.prompt, t.transcript].map(esc));
+  return rows.map((r) => r.join(',')).join('\n');
+}
+
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function Notes({ patientId }: { patientId: number }) {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.notes(patientId).then((r) => setNotes(r.notes)).catch(() => setNotes([]));
+  }, [patientId]);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    try {
+      const note = await api.addNote(patientId, draft);
+      setNotes((n) => [note, ...n]);
+      setDraft('');
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <section className="notes">
+      <form onSubmit={save} className="no-print">
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Add a note for the care team (goals, observations, follow-ups)"
+          aria-label="New care note"
+          rows={3}
+        />
+        <button type="submit" disabled={!draft.trim()}>
+          Add note
+        </button>
+      </form>
+      {error && <p className="error">{error}</p>}
+      {notes.length === 0 && <p className="muted small">No notes yet.</p>}
+      <ul>
+        {notes.map((n) => (
+          <li key={n.id}>
+            <div className="small muted">
+              {n.author} · {new Date(n.created_at).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}
+            </div>
+            <p>{n.text}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function PatientDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -198,10 +280,26 @@ function PatientDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const s = progress.summary;
   return (
     <>
-      <button className="link" onClick={onBack}>
-        ← All participants
-      </button>
+      <div className="detail-head">
+        <button className="link no-print" onClick={onBack}>
+          ← All participants
+        </button>
+        <span className="spacer" />
+        <button
+          className="secondary no-print"
+          disabled={!sessions.length}
+          onClick={() => download(`anciana-${progress.user.name.replace(/\s+/g, '-').toLowerCase()}-sessions.csv`, toCsv(sessions))}
+        >
+          Export CSV
+        </button>
+        <button className="secondary no-print" onClick={() => window.print()}>
+          Print report
+        </button>
+      </div>
       <h2>{progress.user.name}</h2>
+      <p className="print-only muted small">
+        Anciana progress report · generated {new Date().toLocaleDateString('en-CA', { dateStyle: 'long' })}
+      </p>
       <div className="tiles">
         <div>
           <b>{s.sessions_completed}</b>
@@ -251,8 +349,13 @@ function PatientDetail({ id, onBack }: { id: number; onBack: () => void }) {
         ))}
       </div>
 
-      <h3>Sessions and transcripts</h3>
-      <SessionList sessions={sessions} />
+      <h3>Care team notes</h3>
+      <Notes patientId={id} />
+
+      <h3 className="no-print">Sessions and transcripts</h3>
+      <div className="no-print">
+        <SessionList sessions={sessions} />
+      </div>
     </>
   );
 }
@@ -291,7 +394,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="top">
+      <header className="top no-print">
         <strong>Anciana</strong> <span className="muted">Care Portal</span>
         <span className="spacer" />
         <span className="muted">{user.name}</span>
@@ -306,7 +409,9 @@ export default function App() {
         </button>
       </header>
       <main>
-        <AlertBanner alerts={alerts} patients={patients} onAck={(id) => api.acknowledge(id).then(load)} />
+        <div className="no-print">
+          <AlertBanner alerts={alerts} patients={patients} onAck={(id) => api.acknowledge(id).then(load)} />
+        </div>
         {selected == null ? (
           <>
             <h2>{user.role === 'provider' ? 'Your participants' : 'Your family'}</h2>

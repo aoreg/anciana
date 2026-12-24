@@ -18,6 +18,7 @@ from .config import get_settings
 from .db import (
     Attempt,
     CareLink,
+    CareNote,
     DomainLevel,
     SafetyEvent,
     TrainingSession,
@@ -28,7 +29,7 @@ from .db import (
     utcnow,
 )
 from .llm import ConversationProvider, get_provider
-from .progress import open_alerts, progress_for
+from .progress import attention_flags, open_alerts, progress_for
 from .seed import seed_demo
 from .sessions import SessionRunner
 from .speech import SpeechProvider, get_speech
@@ -100,6 +101,10 @@ class SettingsIn(BaseModel):
     speech_rate: float | None = Field(default=None, ge=0.5, le=1.2)
 
 
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class LinkIn(BaseModel):
     patient_email: EmailStr
     relationship_label: str = ""
@@ -169,6 +174,7 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
     """Delete my account and all my data (PIPEDA right to withdraw consent)."""
     for model in (Attempt, SafetyEvent, TrainingSession):
         db.query(model).filter_by(user_id=user.id).delete()
+    db.query(CareNote).filter((CareNote.patient_id == user.id) | (CareNote.author_id == user.id)).delete()
     db.query(CareLink).filter((CareLink.patient_id == user.id) | (CareLink.member_id == user.id)).delete()
     db.query(DomainLevel).filter_by(user_id=user.id).delete()
     db.delete(user)
@@ -276,6 +282,7 @@ def patients(user: User = Depends(current_user), db: Session = Depends(get_db)) 
                 "summary": prog["summary"],
                 "levels": {d["domain"]: d["level"] for d in prog["domains"]},
                 "recent_accuracy": {d["domain"]: d["recent_accuracy"] for d in prog["domains"]},
+                "flags": attention_flags(prog),
             }
         )
     return {"patients": out, "alerts": open_alerts(db, ids)}
@@ -344,6 +351,39 @@ def patient_sessions(
             }
         )
     return {"sessions": out}
+
+
+def _require_care_team(db: Session, user: User, patient_id: int) -> None:
+    if user.id == patient_id or user.role not in ("caregiver", "provider"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Care team only")
+    require_view(db, user, patient_id)
+
+
+def note_out(db: Session, note: CareNote) -> dict:
+    author = db.get(User, note.author_id)
+    return {
+        "id": note.id,
+        "text": note.text,
+        "created_at": note.created_at.isoformat(),
+        "author": author.name if author else "Former team member",
+        "author_role": author.role if author else None,
+    }
+
+
+@app.get("/patients/{patient_id}/notes")
+def list_notes(patient_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _require_care_team(db, user, patient_id)
+    notes = db.query(CareNote).filter_by(patient_id=patient_id).order_by(CareNote.created_at.desc()).all()
+    return {"notes": [note_out(db, n) for n in notes]}
+
+
+@app.post("/patients/{patient_id}/notes", status_code=201)
+def add_note(patient_id: int, body: NoteIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _require_care_team(db, user, patient_id)
+    note = CareNote(patient_id=patient_id, author_id=user.id, text=body.text.strip())
+    db.add(note)
+    db.commit()
+    return note_out(db, note)
 
 
 @app.post("/alerts/{alert_id}/acknowledge")

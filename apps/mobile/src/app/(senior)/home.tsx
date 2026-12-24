@@ -1,12 +1,15 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 
 import { api } from '@/api/client';
 import type { Progress } from '@/api/types';
 import { BigButton, Body, Card, Screen, Stat, useType } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { getItem } from '@/lib/storage';
 import { colors } from '@/lib/theme';
+
+import { WELCOMED_KEY } from './welcome';
 
 function greeting() {
   const h = new Date().getHours();
@@ -17,6 +20,12 @@ export default function Home() {
   const { user } = useAuth();
   const t = useType();
   const [progress, setProgress] = useState<Progress | null>(null);
+
+  useEffect(() => {
+    getItem(WELCOMED_KEY).then((v) => {
+      if (!v) router.replace('/welcome');
+    });
+  }, []);
 
   useFocusEffect(
     useCallback(() => {

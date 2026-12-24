@@ -11,8 +11,10 @@ export interface Summary {
 export interface Progress { user: { id: number; name: string }; summary: Summary; domains: DomainProgress[] }
 export interface PatientRow {
   id: number; name: string; birth_year: number | null; relationship: string; summary: Summary;
-  levels: Record<string, number>; recent_accuracy: Record<string, number | null>;
+  levels: Record<string, number>; recent_accuracy: Record<string, number | null>; flags: Flag[];
 }
+export interface Flag { kind: 'inactive' | 'declining' | 'struggling'; text: string }
+export interface Note { id: number; text: string; created_at: string; author: string; author_role: string | null }
 export interface Alert { id: number; user_id: number; category: string; transcript: string; created_at: string }
 export interface TurnRow {
   id: number; phase: string; domain: string; level: number; prompt: string; transcript: string | null;
@@ -51,5 +53,8 @@ export const api = {
   patients: () => request<{ patients: PatientRow[]; alerts: Alert[] }>('/patients'),
   progress: (id: number) => request<Progress>(`/patients/${id}/progress`),
   sessions: (id: number) => request<{ sessions: SessionRow[] }>(`/patients/${id}/sessions?limit=30`),
+  notes: (id: number) => request<{ notes: Note[] }>(`/patients/${id}/notes`),
+  addNote: (id: number, text: string) =>
+    request<Note>(`/patients/${id}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
   acknowledge: (id: number) => request<{ ok: boolean }>(`/alerts/${id}/acknowledge`, { method: 'POST' }),
 };

@@ -95,6 +95,35 @@ def progress_for(db: Session, user: User, today: date | None = None) -> dict:
     }
 
 
+INACTIVE_DAYS = 4
+
+
+def attention_flags(progress: dict, today: date | None = None) -> list[dict]:
+    """Plain-language reasons a care team member might want to check in. Rule based, not diagnostic."""
+    today = today or datetime.now(UTC).date()
+    flags: list[dict] = []
+    last = progress["summary"]["last_session"]
+    if last is None:
+        flags.append({"kind": "inactive", "text": "No sessions yet"})
+    else:
+        idle = (today - date.fromisoformat(last)).days
+        if idle >= INACTIVE_DAYS:
+            flags.append({"kind": "inactive", "text": f"No session in {idle} days"})
+    window = (today - timedelta(days=14)).isoformat()
+    for d in progress["domains"]:
+        recent = [p for p in d["series"] if p["date"] >= window]
+        if len(recent) >= 2 and recent[-1]["level"] <= recent[0]["level"] - 2:
+            flags.append(
+                {
+                    "kind": "declining",
+                    "text": f"{d['label']} level down {recent[0]['level'] - recent[-1]['level']} in 2 weeks",
+                }
+            )
+        elif d["recent_accuracy"] is not None and d["attempts"] >= 5 and d["recent_accuracy"] < 0.4:
+            flags.append({"kind": "struggling", "text": f"{d['label']} accuracy {round(d['recent_accuracy'] * 100)}%"})
+    return flags
+
+
 def open_alerts(db: Session, patient_ids: list[int]) -> list[dict]:
     rows = (
         db.query(SafetyEvent)

@@ -122,3 +122,30 @@ def test_listening_items_do_not_show_answers_on_screen():
     assert not any(w in shown for w in item.answer["words"])
     att = generate(Domain.ATTENTION, 5, _r.Random(1))
     assert not any(w in display_text(att, "ask", att.script) for w in att.answer["targets"])
+
+
+def test_care_notes_are_for_the_care_team_only(client):
+    senior = register(client)
+    provider = register(client, "doc@example.com", "provider", "Dr Who")
+    stranger = register(client, "x@example.com", "caregiver", "Stranger")
+    client.post("/patients/link", headers=provider, json={"patient_email": "ada@example.com"})
+    pid = client.get("/me", headers=senior).json()["id"]
+
+    r = client.post(f"/patients/{pid}/notes", headers=provider, json={"text": "  Started week 1.  "})
+    assert r.status_code == 201 and r.json()["text"] == "Started week 1." and r.json()["author"] == "Dr Who"
+    assert [n["text"] for n in client.get(f"/patients/{pid}/notes", headers=provider).json()["notes"]] == [
+        "Started week 1."
+    ]
+    assert client.get(f"/patients/{pid}/notes", headers=senior).status_code == 403
+    assert client.get(f"/patients/{pid}/notes", headers=stranger).status_code == 403
+    assert client.post(f"/patients/{pid}/notes", headers=provider, json={"text": ""}).status_code == 422
+
+    assert client.delete("/me", headers=senior).status_code == 204
+
+
+def test_patient_list_flags_new_participant_as_inactive(client):
+    register(client)
+    provider = register(client, "doc@example.com", "provider", "Dr Who")
+    client.post("/patients/link", headers=provider, json={"patient_email": "ada@example.com"})
+    row = client.get("/patients", headers=provider).json()["patients"][0]
+    assert row["flags"] == [{"kind": "inactive", "text": "No sessions yet"}]
