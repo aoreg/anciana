@@ -193,3 +193,9 @@ def test_repeated_wrong_pins_lock_the_account(client):
     assert codes == [401] * 5 + [429]
     assert client.post("/auth/login", json={"email": "ada@example.com", "pin": "1234"}).status_code == 429
     auth._failed_logins.clear()
+
+
+def test_three_digit_pin_logs_in_but_cannot_register(client):
+    r = client.post("/auth/register", json={"email": "t@example.com", "pin": "123", "name": "T", "consent": True})
+    assert r.status_code == 422
+    assert client.post("/auth/login", json={"email": "t@example.com", "pin": "123"}).status_code == 401
