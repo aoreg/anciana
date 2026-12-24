@@ -174,7 +174,7 @@ Interactive docs: `http://localhost:8000/docs`.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/uvicorn anciana.main:app --reload     # SQLite, demo accounts, PIN 1234
+.venv/bin/uvicorn anciana.main:app --reload     # SQLite plus seeded demo accounts (see the root README)
 .venv/bin/pytest && .venv/bin/ruff check .
 ```
 

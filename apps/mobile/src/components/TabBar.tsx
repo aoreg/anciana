@@ -13,7 +13,6 @@ const TABS = [
 const SECTION: Record<string, string> = {
   '/home': '/home',
   '/progress': '/progress',
-  '/milestones': '/progress',
   '/you': '/you',
   '/settings': '/you',
   '/contacts': '/you',

@@ -42,3 +42,17 @@ def test_seeded_buckets_cover_recent_training(db):
     assert recent["accuracy"] is not None and 0 <= recent["consistency"] <= 1
     assert sum(d["attempts"] for d in recent["domains"].values()) > 0
     assert sum(m["sessions"] for m in prog["monthly"]) == prog["summary"]["sessions_completed"]
+
+
+def test_quick_accounts_log_in_with_pin_123_and_are_linked(db):
+    from anciana.auth import can_view, verify_pin
+    from anciana.seed import QUICK_CARETAKER, QUICK_PIN, QUICK_USER, seed_quick_accounts
+
+    seed_demo(db, random.Random(1))
+    assert seed_quick_accounts(db, random.Random(2))
+    assert not seed_quick_accounts(db)  # idempotent
+    user = db.query(User).filter_by(email=QUICK_USER).one()
+    caretaker = db.query(User).filter_by(email=QUICK_CARETAKER).one()
+    assert verify_pin(QUICK_PIN, user.pin_hash) and verify_pin(QUICK_PIN, caretaker.pin_hash)
+    assert can_view(db, caretaker, user.id)
+    assert progress_for(db, user)["summary"]["day_streak"] >= 25
